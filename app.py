@@ -1,1011 +1,1020 @@
 
 import streamlit as st
-import streamlit.components.v1 as components
-import random
-import requests
-from urllib.parse import quote
+import sqlite3
+import os
+from io import BytesIO
 from datetime import datetime
 
+# Optional file readers
+from pypdf import PdfReader
+from docx import Document
+
 # =========================================================
-# PAGE CONFIGURATION
+# APP CONFIG
 # =========================================================
 
 st.set_page_config(
-    page_title="IPL Dream Cricket",
-    page_icon="🏏",
-    layout="wide",
-    initial_sidebar_state="expanded"
+    page_title="My Learning Course",
+    page_icon="📚",
+    layout="wide"
 )
+
+DB_NAME = "my_learning_course.db"
 
 st.markdown("""
 <style>
 .stApp {
-    background: linear-gradient(135deg,#061525,#102c49);
+    background: linear-gradient(135deg, #071525, #102b49);
     color: white;
 }
-h1,h2,h3,h4,p,label {
+h1, h2, h3, h4, p, label {
     color: white;
 }
 div.stButton > button {
-    width: 100%;
-    border-radius: 12px;
+    border-radius: 10px;
     font-weight: bold;
-    min-height: 43px;
-    border: 1px solid #3886b8;
+    min-height: 40px;
 }
 div[data-testid="stMetric"] {
-    background: #153653;
-    padding: 13px;
+    background: #173958;
     border-radius: 12px;
-}
-.game-title {
-    background: linear-gradient(90deg,#075985,#0f766e);
-    padding: 20px;
-    border-radius: 15px;
-    text-align: center;
-    margin-bottom: 15px;
+    padding: 12px;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# =========================================================
-# FRANCHISES AND SAMPLE GAME SQUADS
-# These are sample game assignments, not verified official
-# 2026 registered squads.
-# =========================================================
-
-TEAMS = {
-    "CSK": {
-        "name": "Chennai Super Kings",
-        "color": "#f9c80e",
-        "players": [
-            ("MS Dhoni", "Wicketkeeper", "India"),
-            ("Ruturaj Gaikwad", "Batter", "India"),
-            ("Shivam Dube", "All-rounder", "India"),
-            ("Ravindra Jadeja", "All-rounder", "India"),
-            ("Deepak Chahar", "Bowler", "India"),
-            ("Devon Conway", "Wicketkeeper", "New Zealand"),
-            ("Matheesha Pathirana", "Bowler", "Sri Lanka"),
-            ("Rachin Ravindra", "All-rounder", "New Zealand"),
-        ]
-    },
-    "MI": {
-        "name": "Mumbai Indians",
-        "color": "#1685d1",
-        "players": [
-            ("Rohit Sharma", "Batter", "India"),
-            ("Hardik Pandya", "All-rounder", "India"),
-            ("Suryakumar Yadav", "Batter", "India"),
-            ("Jasprit Bumrah", "Bowler", "India"),
-            ("Tilak Varma", "Batter", "India"),
-            ("Ishan Kishan", "Wicketkeeper", "India"),
-            ("Tim David", "Batter", "Australia"),
-            ("Gerald Coetzee", "Bowler", "South Africa"),
-        ]
-    },
-    "RCB": {
-        "name": "Royal Challengers Bengaluru",
-        "color": "#e53935",
-        "players": [
-            ("Virat Kohli", "Batter", "India"),
-            ("Rajat Patidar", "Batter", "India"),
-            ("Mohammed Siraj", "Bowler", "India"),
-            ("Glenn Maxwell", "All-rounder", "Australia"),
-            ("Faf du Plessis", "Batter", "South Africa"),
-            ("Dinesh Karthik", "Wicketkeeper", "India"),
-            ("Cameron Green", "All-rounder", "Australia"),
-            ("Yash Dayal", "Bowler", "India"),
-        ]
-    },
-    "KKR": {
-        "name": "Kolkata Knight Riders",
-        "color": "#9b59b6",
-        "players": [
-            ("Shreyas Iyer", "Batter", "India"),
-            ("Rinku Singh", "Batter", "India"),
-            ("Andre Russell", "All-rounder", "West Indies"),
-            ("Sunil Narine", "All-rounder", "West Indies"),
-            ("Varun Chakravarthy", "Bowler", "India"),
-            ("Venkatesh Iyer", "All-rounder", "India"),
-            ("Phil Salt", "Wicketkeeper", "England"),
-            ("Mitchell Starc", "Bowler", "Australia"),
-        ]
-    },
-    "SRH": {
-        "name": "Sunrisers Hyderabad",
-        "color": "#f07822",
-        "players": [
-            ("Pat Cummins", "Bowler", "Australia"),
-            ("Travis Head", "Batter", "Australia"),
-            ("Abhishek Sharma", "All-rounder", "India"),
-            ("Heinrich Klaasen", "Wicketkeeper", "South Africa"),
-            ("Aiden Markram", "All-rounder", "South Africa"),
-            ("Bhuvneshwar Kumar", "Bowler", "India"),
-            ("Nitish Kumar Reddy", "All-rounder", "India"),
-            ("T Natarajan", "Bowler", "India"),
-        ]
-    },
-    "RR": {
-        "name": "Rajasthan Royals",
-        "color": "#ed4b9b",
-        "players": [
-            ("Sanju Samson", "Wicketkeeper", "India"),
-            ("Yashasvi Jaiswal", "Batter", "India"),
-            ("Jos Buttler", "Wicketkeeper", "England"),
-            ("Riyan Parag", "All-rounder", "India"),
-            ("Ravichandran Ashwin", "All-rounder", "India"),
-            ("Yuzvendra Chahal", "Bowler", "India"),
-            ("Trent Boult", "Bowler", "New Zealand"),
-            ("Shimron Hetmyer", "Batter", "West Indies"),
-        ]
-    },
-    "DC": {
-        "name": "Delhi Capitals",
-        "color": "#2878c8",
-        "players": [
-            ("Rishabh Pant", "Wicketkeeper", "India"),
-            ("Axar Patel", "All-rounder", "India"),
-            ("Kuldeep Yadav", "Bowler", "India"),
-            ("David Warner", "Batter", "Australia"),
-            ("Prithvi Shaw", "Batter", "India"),
-            ("Mitchell Marsh", "All-rounder", "Australia"),
-            ("Anrich Nortje", "Bowler", "South Africa"),
-            ("Ishant Sharma", "Bowler", "India"),
-        ]
-    },
-    "PBKS": {
-        "name": "Punjab Kings",
-        "color": "#df3434",
-        "players": [
-            ("Shikhar Dhawan", "Batter", "India"),
-            ("Arshdeep Singh", "Bowler", "India"),
-            ("Liam Livingstone", "All-rounder", "England"),
-            ("Sam Curran", "All-rounder", "England"),
-            ("Jitesh Sharma", "Wicketkeeper", "India"),
-            ("Kagiso Rabada", "Bowler", "South Africa"),
-            ("Harpreet Brar", "All-rounder", "India"),
-            ("Jonny Bairstow", "Wicketkeeper", "England"),
-        ]
-    },
-    "GT": {
-        "name": "Gujarat Titans",
-        "color": "#3d5a80",
-        "players": [
-            ("Shubman Gill", "Batter", "India"),
-            ("Rashid Khan", "Bowler", "Afghanistan"),
-            ("Mohammed Shami", "Bowler", "India"),
-            ("David Miller", "Batter", "South Africa"),
-            ("Sai Sudharsan", "Batter", "India"),
-            ("Rahul Tewatia", "All-rounder", "India"),
-            ("Wriddhiman Saha", "Wicketkeeper", "India"),
-            ("Vijay Shankar", "All-rounder", "India"),
-        ]
-    },
-    "LSG": {
-        "name": "Lucknow Super Giants",
-        "color": "#29a9a5",
-        "players": [
-            ("KL Rahul", "Wicketkeeper", "India"),
-            ("Nicholas Pooran", "Wicketkeeper", "West Indies"),
-            ("Marcus Stoinis", "All-rounder", "Australia"),
-            ("Ravi Bishnoi", "Bowler", "India"),
-            ("Mayank Yadav", "Bowler", "India"),
-            ("Quinton de Kock", "Wicketkeeper", "South Africa"),
-            ("Krunal Pandya", "All-rounder", "India"),
-            ("Deepak Hooda", "All-rounder", "India"),
-        ]
-    }
-}
 
 # =========================================================
-# PLAYER DATA AND PHOTOS
+# DATABASE
 # =========================================================
 
-def get_team_players(team):
-    players = []
-
-    for i, item in enumerate(TEAMS[team]["players"]):
-        players.append({
-            "id": f"{team}_{i}",
-            "name": item[0],
-            "role": item[1],
-            "country": item[2]
-        })
-
-    # Add fictional academy players to make an 11-player team.
-    academy = [
-        ("Academy Batter", "Batter", "India"),
-        ("Academy Bowler", "Bowler", "India"),
-        ("Academy All-rounder", "All-rounder", "India")
-    ]
-
-    while len(players) < 11:
-        item = academy[(len(players) - 8) % len(academy)]
-        players.append({
-            "id": f"{team}_academy_{len(players)}",
-            "name": item[0] + " " + str(len(players) - 7),
-            "role": item[1],
-            "country": item[2]
-        })
-
-    return players[:11]
+def get_connection():
+    conn = sqlite3.connect(DB_NAME, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def player_photo(name):
-    try:
-        url = (
-            "https://en.wikipedia.org/api/rest_v1/page/summary/"
-            + quote(name.replace(" ", "_"))
+def initialize_database():
+    conn = get_connection()
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS topics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT DEFAULT 'General',
+            description TEXT DEFAULT '',
+            code TEXT DEFAULT '',
+            status TEXT DEFAULT 'Not Started',
+            created_at TEXT
         )
+    """)
 
-        response = requests.get(
-            url,
-            timeout=5,
-            headers={"User-Agent": "IPLDreamCricket/1.0"}
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            topic_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            content TEXT DEFAULT '',
+            file_name TEXT DEFAULT '',
+            created_at TEXT,
+            FOREIGN KEY(topic_id) REFERENCES topics(id)
+                ON DELETE CASCADE
         )
+    """)
 
-        if response.ok:
-            data = response.json()
-            return data.get("thumbnail", {}).get("source")
-    except Exception:
-        pass
-
-    return None
+    conn.commit()
+    conn.close()
 
 
-def show_player(name, width=150):
-    photo = player_photo(name)
+initialize_database()
 
-    if photo:
-        st.image(photo, width=width)
+
+# =========================================================
+# DATABASE FUNCTIONS
+# =========================================================
+
+def all_topics():
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM topics ORDER BY id DESC"
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+def get_topic(topic_id):
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM topics WHERE id=?",
+        (topic_id,)
+    ).fetchone()
+    conn.close()
+    return row
+
+
+def create_topic(title, category, description):
+    conn = get_connection()
+    conn.execute("""
+        INSERT INTO topics
+        (title, category, description, created_at)
+        VALUES (?, ?, ?, ?)
+    """, (
+        title.strip(),
+        category,
+        description,
+        datetime.now().strftime("%d-%m-%Y %H:%M")
+    ))
+    conn.commit()
+    conn.close()
+
+
+def update_topic(topic_id, title, category, description, code, status):
+    conn = get_connection()
+    conn.execute("""
+        UPDATE topics
+        SET title=?, category=?, description=?,
+            code=?, status=?
+        WHERE id=?
+    """, (
+        title,
+        category,
+        description,
+        code,
+        status,
+        topic_id
+    ))
+    conn.commit()
+    conn.close()
+
+
+def delete_topic(topic_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM topics WHERE id=?", (topic_id,))
+    conn.commit()
+    conn.close()
+
+
+def save_note(topic_id, title, content, file_name=""):
+    conn = get_connection()
+    conn.execute("""
+        INSERT INTO notes
+        (topic_id, title, content, file_name, created_at)
+        VALUES (?, ?, ?, ?, ?)
+    """, (
+        topic_id,
+        title,
+        content,
+        file_name,
+        datetime.now().strftime("%d-%m-%Y %H:%M")
+    ))
+    conn.commit()
+    conn.close()
+
+
+def get_notes(topic_id=None):
+    conn = get_connection()
+
+    if topic_id is None:
+        rows = conn.execute("""
+            SELECT notes.*, topics.title AS topic_title
+            FROM notes
+            JOIN topics ON notes.topic_id = topics.id
+            ORDER BY notes.id DESC
+        """).fetchall()
     else:
-        st.markdown(
-            "<div style='font-size:65px;text-align:center'>🏏</div>",
-            unsafe_allow_html=True
-        )
+        rows = conn.execute("""
+            SELECT * FROM notes
+            WHERE topic_id=?
+            ORDER BY id DESC
+        """, (topic_id,)).fetchall()
+
+    conn.close()
+    return rows
+
+
+def delete_note(note_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM notes WHERE id=?", (note_id,))
+    conn.commit()
+    conn.close()
 
 
 # =========================================================
-# MATCH STATE
+# FILE READER
 # =========================================================
 
-def fresh_innings(batting, bowling):
-    return {
-        "batting": batting,
-        "bowling": bowling,
-        "runs": 0,
-        "wickets": 0,
-        "balls": 0,
-        "history": [],
-        "batter_index": 0,
-        "bowler_index": 0
-    }
+def read_uploaded_file(uploaded_file):
+    name = uploaded_file.name.lower()
+    raw = uploaded_file.getvalue()
 
+    if name.endswith((".txt", ".md", ".py", ".csv")):
+        return raw.decode("utf-8", errors="replace")
 
-def overs_text(balls):
-    return f"{balls // 6}.{balls % 6}"
+    if name.endswith(".pdf"):
+        reader = PdfReader(BytesIO(raw))
+        pages = []
 
+        for page in reader.pages:
+            pages.append(page.extract_text() or "")
 
-def match_finished(innings):
-    return innings["balls"] >= 30 or innings["wickets"] >= 10
+        return "\n\n".join(pages)
 
+    if name.endswith(".docx"):
+        document = Document(BytesIO(raw))
+        return "\n".join(p.text for p in document.paragraphs)
 
-def current_batter(innings):
-    players = get_team_players(innings["batting"])
-    index = min(innings["batter_index"], len(players) - 1)
-    return players[index]
-
-
-def current_bowler(innings):
-    players = get_team_players(innings["bowling"])
-    bowlers = [
-        p for p in players
-        if p["role"] in ("Bowler", "All-rounder")
-    ]
-    if not bowlers:
-        bowlers = players
-
-    return bowlers[innings["bowler_index"] % len(bowlers)]
+    raise ValueError("Unsupported file type.")
 
 
 # =========================================================
-# BALL ENGINE
+# AI ASSISTANT
 # =========================================================
 
-def play_delivery(innings, batting_choice, direction, bowling_choice, line):
-    is_user_batting = innings["batting"] == st.session_state.user_team
+def ask_ai(api_key, model, instructions, question):
+    if not api_key:
+        raise ValueError("Enter your AI API key in the sidebar first.")
 
-    # Outcome probabilities for the simplified game engine.
-    if is_user_batting:
-        weights = {
-            "Defensive": [42, 33, 12, 4, 6, 2, 1],
-            "Drive": [20, 27, 13, 5, 20, 12, 3],
-            "Lofted": [15, 16, 8, 3, 18, 30, 10],
-            "Pull": [18, 20, 12, 5, 20, 18, 7],
-            "Sweep": [24, 24, 14, 5, 18, 12, 3]
-        }
+    from openai import OpenAI
 
-        values = [0, 1, 2, 3, 4, 6, "W"]
-        selected_weights = weights[batting_choice]
+    client = OpenAI(api_key=api_key)
 
-        outcome = random.choices(
-            values,
-            weights=selected_weights
-        )[0]
-
-        # Direction slightly influences the chance of boundaries.
-        if direction == "Straight" and outcome == 3:
-            outcome = 4
-
-    else:
-        # User is bowling.
-        weights = {
-            "Fast": [22, 31, 13, 4, 16, 8, 6],
-            "Swing": [27, 28, 13, 4, 13, 7, 8],
-            "Spin": [29, 27, 15, 4, 12, 7, 6],
-            "Yorker": [35, 27, 12, 3, 10, 4, 9],
-            "Slower": [25, 30, 15, 4, 14, 6, 6]
-        }
-
-        values = [0, 1, 2, 3, 4, 6, "W"]
-        selected_weights = weights[bowling_choice]
-
-        outcome = random.choices(
-            values,
-            weights=selected_weights
-        )[0]
-
-        if bowling_choice == "Yorker" and line == "Stumps":
-            outcome = random.choices(
-                [0, 1, 2, 4, 6, "W"],
-                weights=[32, 25, 12, 10, 4, 17]
-            )[0]
-
-    innings["balls"] += 1
-
-    batter = current_batter(innings)
-    bowler = current_bowler(innings)
-
-    if outcome == "W":
-        innings["wickets"] += 1
-        innings["batter_index"] += 1
-        message = f"🔴 WICKET! {batter['name']} is OUT!"
-        score = "W"
-    else:
-        innings["runs"] += outcome
-        score = str(outcome)
-
-        if outcome == 6:
-            message = "🚀 SIX! What a shot!"
-        elif outcome == 4:
-            message = "🔥 FOUR! Beautiful boundary!"
-        elif outcome == 0:
-            message = "Dot ball. Good bowling!"
-        else:
-            message = f"{outcome} run(s) scored."
-
-    innings["history"].append({
-        "over": overs_text(innings["balls"]),
-        "batter": batter["name"],
-        "bowler": bowler["name"],
-        "score": score,
-        "message": message,
-        "direction": direction if is_user_batting else line,
-        "shot": batting_choice if is_user_batting else bowling_choice
-    })
-
-    # Rotate bowler every over.
-    if innings["balls"] % 6 == 0:
-        innings["bowler_index"] += 1
-
-    return message
-
-
-# =========================================================
-# MATCH FLOW
-# =========================================================
-
-def start_match(team1, team2, choice):
-    if choice == "Bat first":
-        first = fresh_innings(team1, team2)
-    else:
-        first = fresh_innings(team2, team1)
-
-    st.session_state.match = {
-        "team1": team1,
-        "team2": team2,
-        "innings_number": 1,
-        "innings": first,
-        "first_score": None,
-        "target": None,
-        "result": None,
-        "last_message": "Match started. Play the first ball!"
-    }
-
-
-def handle_ball(shot, direction, delivery, line):
-    match = st.session_state.match
-    innings = match["innings"]
-
-    message = play_delivery(
-        innings,
-        shot,
-        direction,
-        delivery,
-        line
+    response = client.responses.create(
+        model=model,
+        instructions=instructions,
+        input=question
     )
 
-    match["last_message"] = message
-
-    if match["innings_number"] == 2:
-        if innings["runs"] >= match["target"]:
-            match["result"] = (
-                f"{innings['batting']} won by "
-                f"{10 - innings['wickets']} wickets!"
-            )
-        elif match_finished(innings):
-            first_score = match["first_score"]
-
-            if innings["runs"] > first_score:
-                match["result"] = f"{innings['batting']} won!"
-            elif innings["runs"] == first_score:
-                match["result"] = "Match tied!"
-            else:
-                match["result"] = (
-                    f"{innings['bowling']} won by "
-                    f"{first_score - innings['runs']} runs!"
-                )
-
-    if match["innings_number"] == 1 and match_finished(innings):
-        match["first_score"] = innings["runs"]
-        match["target"] = innings["runs"] + 1
-        match["innings_number"] = 2
-
-        match["innings"] = fresh_innings(
-            innings["bowling"],
-            innings["batting"]
-        )
-
-        match["last_message"] = (
-            f"First innings completed! Target: {match['target']}. "
-            "Second innings begins!"
-        )
-
-    st.session_state.match = match
+    return response.output_text
 
 
 # =========================================================
-# INITIALIZE SESSION
+# SESSION STATE
 # =========================================================
 
-if "user_team" not in st.session_state:
-    st.session_state.user_team = "RCB"
+if "ai_result" not in st.session_state:
+    st.session_state.ai_result = ""
 
-if "match" not in st.session_state:
-    st.session_state.match = None
+if "ai_topic_id" not in st.session_state:
+    st.session_state.ai_topic_id = None
 
-if "completed_matches" not in st.session_state:
-    st.session_state.completed_matches = []
-
-if "points" not in st.session_state:
-    st.session_state.points = {
-        t: {"P": 0, "W": 0, "L": 0, "Pts": 0}
-        for t in TEAMS
-    }
-
-# =========================================================
-# HEADER
-# =========================================================
-
-st.markdown("""
-<div class="game-title">
-    <h1>🏏 IPL DREAM CRICKET</h1>
-    <p>Rotate • Bat • Bowl • Win</p>
-</div>
-""", unsafe_allow_html=True)
 
 # =========================================================
 # SIDEBAR
 # =========================================================
 
-st.sidebar.title("🏆 DREAM CRICKET")
+st.sidebar.title("📚 MY LEARNING COURSE")
 
 page = st.sidebar.radio(
-    "Game Menu",
+    "Navigation",
     [
-        "Home",
-        "Play Match",
-        "My Team",
-        "Points Table",
-        "Match History"
+        "Dashboard",
+        "My Topics",
+        "My Notes",
+        "My Codes",
+        "AI Study Assistant",
+        "All Saved Data"
     ]
 )
 
 st.sidebar.divider()
 
-st.sidebar.write("### Select Your Franchise")
+st.sidebar.subheader("🤖 AI Settings")
 
-selected_user_team = st.sidebar.selectbox(
-    "Your team",
-    list(TEAMS.keys()),
-    index=list(TEAMS.keys()).index(st.session_state.user_team),
-    format_func=lambda t: f"{t} - {TEAMS[t]['name']}"
+# Use Streamlit secrets in deployment, or enter key here.
+saved_key = ""
+try:
+    saved_key = st.secrets.get("OPENAI_API_KEY", "")
+except Exception:
+    pass
+
+api_key = st.sidebar.text_input(
+    "OpenAI API Key",
+    value=saved_key,
+    type="password",
+    help="Optional. Your key is used for AI requests and is not saved in this database."
 )
 
-if selected_user_team != st.session_state.user_team:
-    st.session_state.user_team = selected_user_team
-    st.session_state.match = None
-    st.rerun()
+ai_model = st.sidebar.text_input(
+    "AI Model",
+    value="gpt-6.2-astra"
+)
 
-st.sidebar.caption("Streamlit cricket game prototype")
+st.sidebar.caption(
+    "AI features require an API key and may incur API charges."
+)
 
-# =========================================================
-# HOME
-# =========================================================
+st.sidebar.divider()
+st.sidebar.caption("Your study data is stored in SQLite.")
 
-if page == "Home":
-    st.header("Welcome to IPL Dream Cricket")
-
-    a, b, c = st.columns(3)
-
-    a.metric("Your Franchise", st.session_state.user_team)
-    b.metric("Teams", len(TEAMS))
-    c.metric("Match Format", "5 Overs")
-
-    st.info(
-        "Select Play Match to begin. Choose your opponent and decide "
-        "whether to bat or bowl first."
-    )
-
-    st.subheader("Game Features")
-
-    features = [
-        "🏟️ Rotatable cricket stadium",
-        "📱 Wide landscape-style game layout",
-        "🏏 Five batting shot types",
-        "🎯 Five bowling types",
-        "🧭 Shot direction and bowling line",
-        "📊 Live scoreboard and commentary",
-        "🏆 IPL teams and points table",
-        "👤 Player profiles and available photos"
-    ]
-
-    for feature in features:
-        st.write(feature)
 
 # =========================================================
-# PLAY MATCH
+# DASHBOARD
 # =========================================================
 
-elif page == "Play Match":
-    st.header("🏏 Match Arena")
+if page == "Dashboard":
+    st.title("📚 My Learning Dashboard")
+    st.write("Your personal course, notes and coding library.")
 
-    if st.session_state.match is None:
-        st.subheader("Create a Match")
+    topics = all_topics()
+    notes = get_notes()
 
-        col1, col2 = st.columns(2)
-
-        with col1:
-            team1 = st.selectbox(
-                "Your Team",
-                list(TEAMS.keys()),
-                index=list(TEAMS.keys()).index(st.session_state.user_team),
-                format_func=lambda t: f"{t} - {TEAMS[t]['name']}"
-            )
-
-        with col2:
-            opponents = [t for t in TEAMS if t != team1]
-
-            team2 = st.selectbox(
-                "Opponent",
-                opponents,
-                format_func=lambda t: f"{t} - {TEAMS[t]['name']}"
-            )
-
-        batting_first = st.radio(
-            "Choose toss decision",
-            ["Bat first", "Bowl first"],
-            horizontal=True
-        )
-
-        if st.button("🚀 START MATCH", type="primary"):
-            start_match(team1, team2, batting_first)
-            st.rerun()
-
-        st.stop()
-
-    match = st.session_state.match
-    innings = match["innings"]
-
-    # Prevent another match while current one is unfinished.
-    st.subheader(
-        f"{match['team1']} vs {match['team2']}"
-    )
-
-    # Camera and landscape controls.
-    st.markdown("### 🎥 Stadium Camera")
-
-    camera_angle = st.slider(
-        "Rotate camera",
-        min_value=0,
-        max_value=360,
-        value=0,
-        step=5
-    )
-
-    zoom = st.slider(
-        "Camera zoom",
-        min_value=70,
-        max_value=120,
-        value=100,
-        step=5
-    )
-
-    # Rotatable stadium view.
-    stadium_html = f"""
-    <html>
-    <head>
-    <style>
-    body {{
-        margin:0;
-        background:#071b2d;
-        overflow:hidden;
-        font-family:Arial;
-    }}
-    .scene {{
-        height:390px;
-        width:100%;
-        display:flex;
-        justify-content:center;
-        align-items:center;
-        overflow:hidden;
-        background:linear-gradient(#102c49,#071b2d);
-        border-radius:18px;
-    }}
-    .ground {{
-        width:520px;
-        height:300px;
-        border-radius:50%;
-        background:radial-gradient(ellipse,#49a65a 0%,#218047 65%,#14532d 100%);
-        border:9px solid #b5d7a2;
-        position:relative;
-        transform:rotate({camera_angle}deg) scale({zoom/100});
-        transition:transform .4s ease;
-        box-shadow:0 0 30px #000;
-    }}
-    .pitch {{
-        position:absolute;
-        left:43%;
-        top:35%;
-        width:14%;
-        height:30%;
-        background:#d5bd88;
-        border:3px solid #f1dfb4;
-        border-radius:4px;
-    }}
-    .crease {{
-        position:absolute;
-        width:90%;
-        height:3px;
-        background:white;
-        left:5%;
-    }}
-    .crease.one {{top:15%;}}
-    .crease.two {{bottom:15%;}}
-    .player {{
-        position:absolute;
-        font-size:25px;
-        filter:drop-shadow(1px 2px 2px #222);
-    }}
-    .p1 {{left:48%;top:28%;}}
-    .p2 {{left:48%;top:63%;}}
-    .p3 {{left:18%;top:25%;}}
-    .p4 {{left:75%;top:23%;}}
-    .p5 {{left:17%;top:70%;}}
-    .p6 {{left:75%;top:70%;}}
-    .ball {{
-        position:absolute;
-        left:52%;
-        top:48%;
-        font-size:17px;
-    }}
-    .boundary {{
-        position:absolute;
-        border:2px dashed #e8f5e9;
-        inset:8%;
-        border-radius:50%;
-    }}
-    </style>
-    </head>
-    <body>
-      <div class="scene">
-        <div class="ground">
-          <div class="boundary"></div>
-          <div class="pitch">
-            <div class="crease one"></div>
-            <div class="crease two"></div>
-          </div>
-          <div class="player p1">🏏</div>
-          <div class="player p2">🏏</div>
-          <div class="player p3">🧍</div>
-          <div class="player p4">🧍</div>
-          <div class="player p5">🧍</div>
-          <div class="player p6">🧍</div>
-          <div class="ball">🔴</div>
-        </div>
-      </div>
-    </body>
-    </html>
-    """
-
-    components.html(stadium_html, height=400, scrolling=False)
-
-    # Scoreboard.
-    st.markdown("### 📊 LIVE SCOREBOARD")
+    total_topics = len(topics)
+    completed = sum(1 for t in topics if t["status"] == "Completed")
+    learning = sum(1 for t in topics if t["status"] == "Learning")
+    total_notes = len(notes)
 
     col1, col2, col3, col4 = st.columns(4)
 
-    col1.metric("Batting", innings["batting"])
-    col2.metric(
-        "Score",
-        f"{innings['runs']}/{innings['wickets']}"
-    )
-    col3.metric("Overs", overs_text(innings["balls"]))
-    col4.metric(
-        "Target",
-        str(match["target"]) if match["target"] else "-"
-    )
+    col1.metric("Total Topics", total_topics)
+    col2.metric("Completed", completed)
+    col3.metric("Learning", learning)
+    col4.metric("Saved Notes", total_notes)
 
-    st.progress(min(innings["balls"] / 30, 1.0))
-
-    if match["innings_number"] == 2:
-        remaining = max(0, match["target"] - innings["runs"])
-        balls_left = max(0, 30 - innings["balls"])
-
-        st.info(
-            f"Need {remaining} runs from {balls_left} balls."
-        )
-
-    # Current players.
-    batter = current_batter(innings)
-    bowler = current_bowler(innings)
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.markdown("### 🏏 Current Batter")
-        show_player(batter["name"], 130)
-        st.write(f"**{batter['name']}**")
-        st.caption(batter["role"])
-
-    with col2:
-        st.markdown("### 🎯 Current Bowler")
-        show_player(bowler["name"], 130)
-        st.write(f"**{bowler['name']}**")
-        st.caption(bowler["role"])
+    if total_topics:
+        progress = completed / total_topics
+        st.subheader("📈 Course Progress")
+        st.progress(progress)
+        st.write(f"{progress * 100:.1f}% completed")
+    else:
+        st.info("Start by adding your first learning topic.")
 
     st.divider()
 
-    is_user_batting = innings["batting"] == st.session_state.user_team
+    st.subheader("📖 Your Recent Topics")
 
-    if not match["result"]:
-        if is_user_batting:
-            st.subheader("🏏 BATTING CONTROLS")
+    if topics:
+        for topic in topics[:6]:
+            with st.container(border=True):
+                c1, c2 = st.columns([3, 1])
 
-            shot = st.selectbox(
-                "Choose batting shot",
-                ["Defensive", "Drive", "Lofted", "Pull", "Sweep"]
+                with c1:
+                    st.write(f"**{topic['title']}**")
+                    st.caption(
+                        f"{topic['category']} • {topic['status']}"
+                    )
+
+                with c2:
+                    st.write(topic["created_at"])
+    else:
+        st.write("No topics saved yet.")
+
+    st.divider()
+
+    st.subheader("⚡ Quick Start")
+
+    st.markdown("""
+    1. Open **My Topics** and add a topic.
+    2. Open **My Notes** to write or upload your notes.
+    3. Open **My Codes** to save Python programs.
+    4. Use **AI Study Assistant** to understand and practise.
+    """)
+
+
+# =========================================================
+# MY TOPICS
+# =========================================================
+
+elif page == "My Topics":
+    st.title("📘 My Learning Topics")
+
+    with st.expander("➕ Add New Topic", expanded=True):
+        with st.form("add_topic_form"):
+            title = st.text_input(
+                "Topic Name",
+                placeholder="Example: Python Lists"
             )
 
-            direction = st.selectbox(
-                "Choose shot direction",
+            category = st.selectbox(
+                "Course Category",
                 [
-                    "Straight",
-                    "Off side",
-                    "Leg side",
-                    "Fine leg",
-                    "Cover",
-                    "Mid wicket"
+                    "Python",
+                    "SQL",
+                    "Linux",
+                    "Operating System",
+                    "Cloud / AWS",
+                    "Interview Preparation",
+                    "Communication",
+                    "Other"
                 ]
             )
 
-            st.caption(
-                "Tip: Lofted shots have more boundary potential "
-                "but a greater chance of losing your wicket."
+            description = st.text_area(
+                "What did you learn?",
+                placeholder="Write a short explanation..."
             )
 
-            if st.button("🏏 PLAY SHOT", type="primary"):
-                handle_ball(
-                    shot,
-                    direction,
-                    "Fast",
-                    "Stumps"
-                )
-                st.rerun()
-
-        else:
-            st.subheader("🎯 BOWLING CONTROLS")
-
-            bowling = st.selectbox(
-                "Choose bowling type",
-                ["Fast", "Swing", "Spin", "Yorker", "Slower"]
+            submitted = st.form_submit_button(
+                "Save Topic",
+                type="primary"
             )
 
-            line = st.selectbox(
-                "Choose bowling line",
-                ["Stumps", "Off stump", "Leg stump", "Wide line"]
-            )
+            if submitted:
+                if title.strip():
+                    create_topic(title, category, description)
+                    st.success("Topic saved successfully!")
+                    st.rerun()
+                else:
+                    st.error("Please enter a topic name.")
 
-            st.caption(
-                "Tip: A yorker at the stumps can increase "
-                "your chance of taking a wicket."
-            )
-
-            if st.button("🎯 BOWL BALL", type="primary"):
-                handle_ball(
-                    "Defensive",
-                    "Straight",
-                    bowling,
-                    line
-                )
-                st.rerun()
-
-        st.write(f"**Last ball:** {match['last_message']}")
-
-    else:
-        st.success("🏆 " + match["result"])
-
-        st.subheader("Match Summary")
-
-        first_score = match["first_score"]
-        second_score = innings["runs"]
-
-        st.write(f"First innings score: **{first_score}**")
-        st.write(f"Second innings score: **{second_score}**")
-
-        if not match.get("saved"):
-            winner = (
-                match["team1"]
-                if match["team1"] in match["result"]
-                else match["team2"]
-            )
-
-            p1 = st.session_state.points[match["team1"]]
-            p2 = st.session_state.points[match["team2"]]
-
-            p1["P"] += 1
-            p2["P"] += 1
-
-            if "tied" in match["result"].lower():
-                p1["Pts"] += 1
-                p2["Pts"] += 1
-            else:
-                st.session_state.points[winner]["W"] += 1
-                st.session_state.points[winner]["Pts"] += 2
-
-                loser = (
-                    match["team2"]
-                    if winner == match["team1"]
-                    else match["team1"]
-                )
-                st.session_state.points[loser]["L"] += 1
-
-            st.session_state.completed_matches.append({
-                "Date": datetime.now().strftime("%d-%m-%Y %H:%M"),
-                "Team 1": match["team1"],
-                "Team 2": match["team2"],
-                "First Score": first_score,
-                "Second Score": second_score,
-                "Result": match["result"]
-            })
-
-            match["saved"] = True
-
-        if st.button("🔄 NEW MATCH"):
-            st.session_state.match = None
-            st.rerun()
-
-    # Ball commentary.
     st.divider()
-    st.subheader("🗣️ BALL-BY-BALL COMMENTARY")
+    st.subheader("Your Topics")
 
-    for item in reversed(innings["history"][-12:]):
-        st.write(
-            f"**{item['over']}** | {item['batter']} | "
-            f"{item['score']} | {item['message']}"
+    topics = all_topics()
+
+    if not topics:
+        st.info("Add your first topic above.")
+    else:
+        topic_options = {
+            f"{t['title']} (ID {t['id']})": t["id"]
+            for t in topics
+        }
+
+        selected_label = st.selectbox(
+            "Select topic to view or edit",
+            list(topic_options.keys())
         )
 
-    # Scorecard.
-    with st.expander("View complete ball history"):
-        if innings["history"]:
-            st.dataframe(
-                innings["history"],
-                use_container_width=True,
-                hide_index=True
+        selected_id = topic_options[selected_label]
+        topic = get_topic(selected_id)
+
+        with st.form("edit_topic_form"):
+            new_title = st.text_input(
+                "Topic Name",
+                value=topic["title"]
+            )
+
+            categories = [
+                "Python",
+                "SQL",
+                "Linux",
+                "Operating System",
+                "Cloud / AWS",
+                "Interview Preparation",
+                "Communication",
+                "Other"
+            ]
+
+            category_index = (
+                categories.index(topic["category"])
+                if topic["category"] in categories
+                else len(categories) - 1
+            )
+
+            new_category = st.selectbox(
+                "Category",
+                categories,
+                index=category_index
+            )
+
+            new_description = st.text_area(
+                "Topic Explanation",
+                value=topic["description"] or "",
+                height=130
+            )
+
+            new_status = st.selectbox(
+                "Learning Status",
+                ["Not Started", "Learning", "Completed"],
+                index=[
+                    "Not Started",
+                    "Learning",
+                    "Completed"
+                ].index(topic["status"])
+            )
+
+            new_code = st.text_area(
+                "Complete Code for This Topic",
+                value=topic["code"] or "",
+                height=220
+            )
+
+            save_changes = st.form_submit_button(
+                "💾 Update Topic",
+                type="primary"
+            )
+
+            if save_changes:
+                if new_title.strip():
+                    update_topic(
+                        selected_id,
+                        new_title,
+                        new_category,
+                        new_description,
+                        new_code,
+                        new_status
+                    )
+                    st.success("Topic updated!")
+                    st.rerun()
+                else:
+                    st.error("Topic name cannot be empty.")
+
+        st.divider()
+
+        with st.expander("🗑️ Delete This Topic"):
+            st.warning(
+                "Deleting a topic also deletes all notes saved under it."
+            )
+
+            confirm = st.checkbox(
+                "I understand and want to delete this topic.",
+                key=f"confirm_topic_{selected_id}"
+            )
+
+            if st.button("Delete Topic", key=f"delete_topic_{selected_id}"):
+                if confirm:
+                    delete_topic(selected_id)
+                    st.success("Topic deleted.")
+                    st.rerun()
+                else:
+                    st.error("Please confirm before deleting.")
+
+
+# =========================================================
+# MY NOTES
+# =========================================================
+
+elif page == "My Notes":
+    st.title("📝 My Notes")
+    st.write("Write notes or upload your learning documents.")
+
+    topics = all_topics()
+
+    if not topics:
+        st.warning("First create a topic in My Topics.")
+        st.stop()
+
+    topic_map = {
+        f"{t['title']} (ID {t['id']})": t["id"]
+        for t in topics
+    }
+
+    selected = st.selectbox(
+        "Choose Topic",
+        list(topic_map.keys())
+    )
+
+    topic_id = topic_map[selected]
+
+    st.subheader("Write a New Note")
+
+    with st.form("new_note_form"):
+        note_title = st.text_input(
+            "Note Title",
+            placeholder="Example: Python List Methods"
+        )
+
+        note_content = st.text_area(
+            "Write Your Notes",
+            height=250,
+            placeholder="""
+Write what you learned here.
+
+Example:
+A list is a collection of items.
+A list is mutable.
+We use square brackets [].
+"""
+        )
+
+        save = st.form_submit_button(
+            "💾 Save Note",
+            type="primary"
+        )
+
+        if save:
+            if note_title.strip() and note_content.strip():
+                save_note(
+                    topic_id,
+                    note_title,
+                    note_content
+                )
+                st.success("Your note has been saved!")
+                st.rerun()
+            else:
+                st.error("Enter a note title and content.")
+
+    st.divider()
+
+    st.subheader("📂 Upload Existing Notes")
+
+    uploaded = st.file_uploader(
+        "Upload PDF, DOCX, TXT, MD or PY",
+        type=["pdf", "docx", "txt", "md", "py"]
+    )
+
+    if uploaded:
+        st.write(f"Selected: **{uploaded.name}**")
+
+        if st.button("Import and Save File"):
+            try:
+                extracted = read_uploaded_file(uploaded)
+
+                if not extracted.strip():
+                    st.warning(
+                        "No text was extracted. "
+                        "Scanned PDFs may need OCR first."
+                    )
+                else:
+                    save_note(
+                        topic_id,
+                        uploaded.name,
+                        extracted,
+                        uploaded.name
+                    )
+                    st.success("File imported and saved!")
+                    st.rerun()
+
+            except Exception as e:
+                st.error(f"Could not read file: {e}")
+
+    st.divider()
+
+    st.subheader("📚 Saved Notes")
+
+    notes = get_notes(topic_id)
+
+    if not notes:
+        st.info("No notes saved under this topic.")
+    else:
+        for note in notes:
+            with st.expander(
+                f"📄 {note['title']} — {note['created_at']}"
+            ):
+                if note["file_name"]:
+                    st.caption(
+                        f"Uploaded file: {note['file_name']}"
+                    )
+
+                st.text_area(
+                    "Saved content",
+                    value=note["content"],
+                    height=180,
+                    disabled=True,
+                    key=f"note_content_{note['id']}"
+                )
+
+                if st.button(
+                    "Delete Note",
+                    key=f"delete_note_{note['id']}"
+                ):
+                    delete_note(note["id"])
+                    st.success("Note deleted.")
+                    st.rerun()
+
+
+# =========================================================
+# MY CODES
+# =========================================================
+
+elif page == "My Codes":
+    st.title("💻 My Code Library")
+    st.write("Save complete programs topic by topic.")
+
+    topics = all_topics()
+
+    if not topics:
+        st.warning("Create a topic first.")
+        st.stop()
+
+    topic_map = {
+        f"{t['title']} (ID {t['id']})": t["id"]
+        for t in topics
+    }
+
+    selected = st.selectbox(
+        "Choose a Topic",
+        list(topic_map.keys())
+    )
+
+    topic_id = topic_map[selected]
+    topic = get_topic(topic_id)
+
+    st.subheader("Edit Complete Code")
+
+    with st.form("code_form"):
+        code = st.text_area(
+            "Python Code",
+            value=topic["code"] or "",
+            height=380,
+            placeholder="""# Example: Python program
+
+numbers = [10, 20, 30]
+
+for number in numbers:
+    print(number)
+"""
+        )
+
+        save_code = st.form_submit_button(
+            "💾 Save Code",
+            type="primary"
+        )
+
+        if save_code:
+            update_topic(
+                topic_id,
+                topic["title"],
+                topic["category"],
+                topic["description"],
+                code,
+                topic["status"]
+            )
+            st.success("Code saved successfully!")
+            st.rerun()
+
+    if topic["code"]:
+        st.subheader("Code Preview")
+        st.code(topic["code"], language="python")
+
+        st.download_button(
+            "⬇️ Download Python Code",
+            data=topic["code"],
+            file_name=f"{topic['title'].replace(' ', '_')}.py",
+            mime="text/x-python"
+        )
+
+    st.divider()
+    st.subheader("Other Notes for This Topic")
+
+    notes = get_notes(topic_id)
+
+    for note in notes:
+        st.write(f"📄 {note['title']}")
+
+
+# =========================================================
+# AI STUDY ASSISTANT
+# =========================================================
+
+elif page == "AI Study Assistant":
+    st.title("🤖 AI Study Assistant")
+
+    st.write(
+        "Ask AI to explain your saved notes, correct your code "
+        "or prepare interview questions."
+    )
+
+    topics = all_topics()
+
+    if not topics:
+        st.warning("Create a topic and save notes first.")
+        st.stop()
+
+    topic_map = {
+        f"{t['title']} (ID {t['id']})": t["id"]
+        for t in topics
+    }
+
+    selected = st.selectbox(
+        "Select learning topic",
+        list(topic_map.keys())
+    )
+
+    topic_id = topic_map[selected]
+    topic = get_topic(topic_id)
+    notes = get_notes(topic_id)
+
+    saved_notes = "\n\n".join(
+        f"NOTE: {n['title']}\n{n['content']}"
+        for n in notes
+    )
+
+    context = f"""
+TOPIC: {topic['title']}
+CATEGORY: {topic['category']}
+
+DESCRIPTION:
+{topic['description']}
+
+SAVED CODE:
+{topic['code']}
+
+SAVED NOTES:
+{saved_notes}
+"""
+
+    st.subheader("Choose AI Task")
+
+    task = st.selectbox(
+        "What should AI do?",
+        [
+            "Explain my notes in simple English",
+            "Explain my code line by line",
+            "Correct my Python code",
+            "Prepare interview questions and answers",
+            "Create a practice quiz",
+            "Make revision notes",
+            "Find mistakes in my understanding",
+            "Answer my own question"
+        ]
+    )
+
+    question = st.text_area(
+        "Your question (optional)",
+        height=100,
+        placeholder="Example: Why do we use enumerate()?"
+    )
+
+    instructions = """
+You are a friendly beginner-level programming tutor.
+
+Rules:
+- Use simple English.
+- Explain step by step.
+- Use the learner's saved notes and code as the main context.
+- Do not invent code that the learner did not provide.
+- Correct mistakes clearly and politely.
+- Give complete working Python examples when useful.
+- Include expected output for code examples.
+- For interview preparation, provide a ready-to-speak answer.
+- If the notes do not contain enough information, say so.
+"""
+
+    if st.button("✨ Ask AI", type="primary"):
+        if not api_key:
+            st.error(
+                "Enter your OpenAI API key in the sidebar to use AI."
             )
         else:
-            st.info("No balls played yet.")
+            if task == "Explain my notes in simple English":
+                request = "Explain these saved notes in simple English."
 
-    if st.button("❌ Exit Match"):
-        st.session_state.match = None
-        st.rerun()
+            elif task == "Explain my code line by line":
+                request = "Explain the saved code line by line."
+
+            elif task == "Correct my Python code":
+                request = (
+                    "Check the saved Python code. Correct mistakes "
+                    "and provide the complete corrected code."
+                )
+
+            elif task == "Prepare interview questions and answers":
+                request = (
+                    "Create beginner-level interview questions "
+                    "and complete ready-to-speak answers from this topic."
+                )
+
+            elif task == "Create a practice quiz":
+                request = (
+                    "Create 10 beginner-level practice questions. "
+                    "Put answers separately after the questions."
+                )
+
+            elif task == "Make revision notes":
+                request = (
+                    "Create complete revision notes with definitions, "
+                    "rules, examples, outputs and common mistakes."
+                )
+
+            elif task == "Find mistakes in my understanding":
+                request = (
+                    "Check my notes for incorrect or confusing concepts. "
+                    "Explain each correction."
+                )
+
+            else:
+                request = question
+
+            if question.strip() and task != "Answer my own question":
+                request += "\n\nMy additional question:\n" + question
+
+            if not request.strip():
+                st.error("Please enter a question.")
+            else:
+                with st.spinner("AI is studying your notes..."):
+                    try:
+                        result = ask_ai(
+                            api_key,
+                            ai_model,
+                            instructions,
+                            context + "\n\nTASK:\n" + request
+                        )
+
+                        st.session_state.ai_result = result
+                        st.session_state.ai_topic_id = topic_id
+
+                    except Exception as e:
+                        st.error(f"AI request failed: {e}")
+
+    if st.session_state.ai_result:
+        st.divider()
+        st.subheader("🤖 AI Answer")
+
+        st.markdown(st.session_state.ai_result)
+
+        st.download_button(
+            "⬇️ Download AI Answer",
+            data=st.session_state.ai_result,
+            file_name="ai_study_answer.txt",
+            mime="text/plain"
+        )
+
+        with st.expander("💾 Save AI Answer to My Notes"):
+            ai_note_title = st.text_input(
+                "New Note Title",
+                value=f"AI - {topic['title']}",
+                key="ai_save_title"
+            )
+
+            if st.button("Save AI Answer"):
+                save_note(
+                    st.session_state.ai_topic_id,
+                    ai_note_title,
+                    st.session_state.ai_result
+                )
+                st.success("AI answer saved to your notes!")
+                st.rerun()
+
 
 # =========================================================
-# MY TEAM
+# ALL SAVED DATA
 # =========================================================
 
-elif page == "My Team":
-    team = st.session_state.user_team
+elif page == "All Saved Data":
+    st.title("🗂️ All My Saved Data")
 
-    st.header(f"🏆 {TEAMS[team]['name']}")
-    st.caption("Sample game squad")
-
-    players = get_team_players(team)
-
-    for start in range(0, len(players), 3):
-        cols = st.columns(3)
-
-        for col, player in zip(cols, players[start:start + 3]):
-            with col:
-                with st.container(border=True):
-                    show_player(player["name"], 140)
-                    st.write(f"**{player['name']}**")
-                    st.caption(player["role"])
-                    st.caption(player["country"])
-
-# =========================================================
-# POINTS TABLE
-# =========================================================
-
-elif page == "Points Table":
-    st.header("🏆 IPL Points Table")
-
-    rows = []
-
-    for team, data in st.session_state.points.items():
-        rows.append({
-            "Team": team,
-            "Played": data["P"],
-            "Won": data["W"],
-            "Lost": data["L"],
-            "Points": data["Pts"]
-        })
-
-    rows.sort(
-        key=lambda x: (x["Points"], x["Won"]),
-        reverse=True
+    search = st.text_input(
+        "🔍 Search topics and notes",
+        placeholder="Search Python, list, loops, dictionary..."
     )
 
-    for i, row in enumerate(rows):
-        row["Position"] = i + 1
+    topics = all_topics()
+    notes = get_notes()
 
-    st.dataframe(
-        rows,
-        use_container_width=True,
-        hide_index=True
-    )
+    matching_topics = [
+        t for t in topics
+        if search.lower() in (
+            t["title"] + " " +
+            t["category"] + " " +
+            t["description"] + " " +
+            (t["code"] or "")
+        ).lower()
+    ]
 
-# =========================================================
-# MATCH HISTORY
-# =========================================================
+    matching_notes = [
+        n for n in notes
+        if search.lower() in (
+            n["title"] + " " + n["content"]
+        ).lower()
+    ]
 
-elif page == "Match History":
-    st.header("📜 Match History")
+    st.subheader("Topics")
 
-    if st.session_state.completed_matches:
+    if matching_topics:
         st.dataframe(
-            st.session_state.completed_matches,
+            [
+                {
+                    "Topic": t["title"],
+                    "Category": t["category"],
+                    "Status": t["status"],
+                    "Created": t["created_at"]
+                }
+                for t in matching_topics
+            ],
             use_container_width=True,
             hide_index=True
         )
     else:
-        st.info("No completed matches yet.")
+        st.info("No matching topics.")
+
+    st.divider()
+    st.subheader("Notes")
+
+    if matching_notes:
+        st.dataframe(
+            [
+                {
+                    "Note": n["title"],
+                    "Topic": n["topic_title"],
+                    "File": n["file_name"],
+                    "Created": n["created_at"]
+                }
+                for n in matching_notes
+            ],
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No matching notes.")
+
+    st.divider()
+
+    st.subheader("📦 Backup Your Database")
+
+    if os.path.exists(DB_NAME):
+        with open(DB_NAME, "rb") as file:
+            st.download_button(
+                "⬇️ Download Full Database Backup",
+                data=file.read(),
+                file_name="my_learning_course_backup.db",
+                mime="application/octet-stream"
+            )
 
 # =========================================================
 # FOOTER
 # =========================================================
 
 st.sidebar.divider()
-st.sidebar.caption("IPL Dream Cricket")
-st.sidebar.caption("Unofficial cricket game prototype")
+st.sidebar.caption("📚 My Learning Course")
+st.sidebar.caption("Your personal study notebook")
